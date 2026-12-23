@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OS_INTERFACE_REWRITE</title>
+    <!-- 引入复古像素字体，契合终端代码风格 -->
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --neon-pink: #ff007f;
+            --neon-glow: 0 0 10px #ff007f, 0 0 20px #ff007f, 0 0 30px #ff007f;
+            --bg-color: #050505;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            font-family: 'VT323', monospace;
+            color: var(--neon-pink);
+            text-transform: uppercase;
+            user-select: none;
+        }
+
+        /* 开机黑屏终端序列 */
+        #boot-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: black;
+            z-index: 9999;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            text-shadow: var(--neon-glow);
+            font-size: 2.5rem;
+            letter-spacing: 2px;
+            transition: opacity 0.5s ease-out;
+        }
+
+        #boot-text {
+            text-align: center;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+
+        #container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #webcam {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 1;
+            filter: contrast(1.2) saturate(1.2);
+        }
+
+        /* 模拟人物边缘的粉色荧光线感 */
+        #scanline-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 2;
+            pointer-events: none;
+            box-shadow: inset 0 0 150px rgba(255, 0, 127, 0.4);
+        }
+
+        /* 系统追踪框 */
+        #face-target-box {
+            position: absolute;
+            width: 280px;
+            height: 350px;
+            border: 2px solid var(--neon-pink);
+            background: rgba(255, 0, 127, 0.05);
+            z-index: 3;
+            pointer-events: none;
+            box-shadow: inset 0 0 20px rgba(255,0,127,0.5), 0 0 20px rgba(255,0,127,0.5);
+            display: none; 
+            justify-content: center;
+            align-items: flex-end;
+            padding-bottom: 10px;
+            font-size: 1.2rem;
+            text-shadow: var(--neon-glow);
+        }
+
+        #face-target-box::before, #face-target-box::after {
+            content: '';
+            position: absolute;
+            width: 100%; height: 100%;
+            border: 10px solid transparent;
+            box-sizing: border-box;
+        }
+
+        /* 飘动图片 */
+        .floating-image {
+            position: absolute;
+            width: 100px;
+            height: auto;
+            cursor: crosshair;
+            z-index: 10;
+            touch-action: none;
+            filter: grayscale(20%) sepia(50%) hue-rotate(280deg) saturate(300%) drop-shadow(0 0 10px var(--neon-pink));
+            transition: transform 0.05s linear, filter 0.2s;
+            display: none; 
+        }
+        .floating-image:active {
+            transform: scale(0.9);
+        }
+        .floating-image.bound {
+            filter: none;
+            border: 1px solid var(--neon-pink);
+            box-shadow: 0 0 15px var(--neon-pink);
+        }
+
+        /* 极简系统控制台 */
+        #ui-panel {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 100;
+            display: flex;
+            gap: 20px;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 15px 30px;
+            border: 1px solid var(--neon-pink);
+            box-shadow: var(--neon-glow);
+            align-items: center;
+            opacity: 0;
+            transition: opacity 1s;
+        }
+
+        #status {
+            font-size: 1.5rem;
+            min-width: 120px;
+            text-shadow: var(--neon-glow);
+        }
+
+        .sys-btn {
+            background: transparent;
+            color: var(--neon-pink);
+            border: 1px solid var(--neon-pink);
+            padding: 10px 20px;
+            font-family: 'VT323', monospace;
+            font-size: 1.5rem;
+            cursor: pointer;
+            text-transform: uppercase;
+            text-shadow: var(--neon-glow);
+            box-shadow: 0 0 5px var(--neon-pink) inset;
+            transition: all 0.1s;
+        }
+        .sys-btn:hover {
+            background: var(--neon-pink);
+            color: #000;
+            box-shadow: var(--neon-glow);
+        }
+        .sys-btn:active {
+            transform: scale(0.95);
+        }
+
+        /* 融合结果遮罩 */
+        #modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+        #result-canvas {
+            max-width: 80vw;
+            max-height: 70vh;
+            border: 2px solid var(--neon-pink);
+            box-shadow: var(--neon-glow);
+            margin-bottom: 20px;
+            filter: contrast(1.1) saturate(1.2);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 01. 启动序列终端层 -->
+    <div id="boot-screen">
+        <div id="boot-text"></div>
+    </div>
+
+    <!-- 游戏主画面 -->
+    <div id="container">
+        <video id="webcam" autoplay playsinline muted></video>
+        <div id="scanline-overlay"></div>
+        <div id="face-target-box">TARGET_AREA</div>
+    </div>
+
+    <!-- UI 控制台 -->
+    <div id="ui-panel">
+        <span id="status">READY.</span>
+        <button class="sys-btn" id="bind-btn">[ SELECT ]</button>
+        <button class="sys-btn" id="fuse-btn">[ EXECUTE ]</button>
+    </div>
+
+    <div id="modal">
+        <canvas id="result-canvas"></canvas>
+        <button class="sys-btn" onclick="closeModal()">[ RESTART ]</button>
+    </div>
+
+    <script>
+        // ==========================================
+        // 配置更新：加载 10 张图片
+        // ==========================================
+        const imageFiles = [
+            'images/img1.png',
+            'images/img2.png',
+            'images/img3.png',
+            'images/img4.png',
+            'images/img5.png',
+            'images/img6.png',
+            'images/img7.png',
+            'images/img8.png',
+            'images/img9.png',
+            'images/img10.png'
+        ];
+
+        const video = document.getElementById('webcam');
+        const statusText = document.getElementById('status');
+        const bootText = document.getElementById('boot-text');
+        const bootScreen = document.getElementById('boot-screen');
+        const faceBox = document.getElementById('face-target-box');
+        const uiPanel = document.getElementById('ui-panel');
+        let floatingItems = [];
+
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+        // --- 核心流程序列 ---
+        async function runSystemSequence() {
+            bootText.innerText = "SYSTEM START";
+            await sleep(1500);
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { width: 1280, height: 720 }, audio: false 
+                });
+                video.srcObject = stream;
+            } catch (err) {
+                bootText.innerText = "CAMERA ERROR.\nSYSTEM HALTED.";
+                return;
+            }
+
+            await sleep(1000);
+            faceBox.style.display = 'flex'; 
+            bootText.innerHTML = "PLAYER_<br><br>FACE DATABASE / ONLINE<br>CAMERA / READY";
+            await sleep(2500);
+
+            bootText.innerHTML = "<span style='font-size: 2em; letter-spacing: 5px;'>BUILD YOURSELF</span>";
+            await sleep(2500);
+
+            bootScreen.style.opacity = '0';
+            setTimeout(() => {
+                bootScreen.style.display = 'none';
+                uiPanel.style.opacity = '1';
+                
+                floatingItems.forEach(item => {
+                    item.dom.style.display = 'block';
+                    item.isActive = true;
+                });
+            }, 500);
+        }
+
+        class FloatingItem {
+            constructor(src) {
+                this.dom = document.createElement('img');
+                this.dom.src = src;
+                this.dom.className = 'floating-image';
+                
+                this.dom.onerror = () => {
+                    console.error("图片加载失败，请确保 images 文件夹下有此图片: " + src);
+                };
+
+                document.getElementById('container').appendChild(this.dom);
+
+                this.x = Math.random() * (window.innerWidth - 100);
+                this.y = Math.random() * (window.innerHeight - 100);
+                this.vx = (Math.random() - 0.5) * 4; 
+                this.vy = (Math.random() - 0.5) * 4;
+
+                this.isDragging = false;
+                this.isBound = false;
+                this.isActive = false; 
+                this.offsetX = 0;
+                this.offsetY = 0;
+
+                this.initEvent();
+                this.updateDOM();
+            }
+
+            updateDOM() {
+                this.dom.style.left = `${this.x}px`;
+                this.dom.style.top = `${this.y}px`;
+            }
+
+            move() {
+                if (!this.isActive) return;
+
+                if (this.isBound) {
+                    const centerX = window.innerWidth / 2;
+                    const centerY = window.innerHeight / 2;
+                    this.x = centerX + this.offsetX;
+                    this.y = centerY + this.offsetY;
+                    this.updateDOM();
+                    return;
+                }
+
+                if (this.isDragging) return;
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                const maxX = window.innerWidth - 100;
+                const maxY = window.innerHeight - 100;
+
+                if (this.x <= 0 || this.x >= maxX) { this.vx *= -1; this.x = Math.max(0, Math.min(this.x, maxX)); }
+                if (this.y <= 0 || this.y >= maxY) { this.vy *= -1; this.y = Math.max(0, Math.min(this.y, maxY)); }
+
+                this.updateDOM();
+            }
+
+            initEvent() {
+                let startX, startY;
+                this.dom.addEventListener('pointerdown', (e) => {
+                    this.isDragging = true;
+                    this.isBound = false;
+                    this.dom.classList.remove('bound');
+                    startX = e.clientX - this.x;
+                    startY = e.clientY - this.y;
+                    this.dom.setPointerCapture(e.pointerId);
+                    statusText.innerText = "PROCESSING...";
+                    e.preventDefault();
+                });
+                this.dom.addEventListener('pointermove', (e) => {
+                    if (!this.isDragging) return;
+                    this.x = e.clientX - startX;
+                    this.y = e.clientY - startY;
+                    this.updateDOM();
+                });
+                this.dom.addEventListener('pointerup', (e) => {
+                    if (!this.isDragging) return;
+                    this.isDragging = false;
+                    statusText.innerText = "READY.";
+                    this.dom.releasePointerCapture(e.pointerId);
+                });
+            }
+        }
+
+        document.getElementById('bind-btn').addEventListener('click', () => {
+            const centerX = window.innerWidth / 2;
+            const centerY = window.innerHeight / 2;
+            floatingItems.forEach(item => {
+                item.isBound = true;
+                item.dom.classList.add('bound');
+                item.offsetX = item.x - centerX;
+                item.offsetY = item.y - centerY;
+            });
+            statusText.innerText = "LOCKED.";
+        });
+
+        document.getElementById('fuse-btn').addEventListener('click', () => {
+            statusText.innerText = "GENERATING...";
+            
+            setTimeout(() => {
+                const resultModal = document.getElementById('modal');
+                const resultCanvas = document.getElementById('result-canvas');
+                const ctx = resultCanvas.getContext('2d');
+
+                resultCanvas.width = video.videoWidth || 1280;
+                resultCanvas.height = video.videoHeight || 720;
+
+                ctx.save();
+                ctx.scale(-1, 1);
+                ctx.drawImage(video, -resultCanvas.width, 0, resultCanvas.width, resultCanvas.height);
+                ctx.restore();
+
+                const screenWidth = window.innerWidth;
+                const screenHeight = window.innerHeight;
+                const scaleX = resultCanvas.width / screenWidth;
+                const scaleY = resultCanvas.height / screenHeight;
+
+                floatingItems.forEach(item => {
+                    if (item.isBound) {
+                        const rect = item.dom.getBoundingClientRect();
+                        const drawX = rect.left * scaleX;
+                        const drawY = rect.top * scaleY;
+                        const drawW = rect.width * scaleX;
+                        const drawH = rect.height * scaleY;
+                        ctx.drawImage(item.dom, drawX, drawY, drawW, drawH);
+                    }
+                });
+
+                resultModal.style.display = 'flex';
+                statusText.innerText = "COMPLETE.";
+            }, 300);
+        });
+
+        function closeModal() {
+            document.getElementById('modal').style.display = 'none';
+            statusText.innerText = "READY.";
+        }
+
+        window.addEventListener('load', () => {
+            imageFiles.forEach(src => {
+                const item = new FloatingItem(src);
+                floatingItems.push(item);
+            });
+
+            runSystemSequence();
+
+            function animate() {
+                floatingItems.forEach(item => item.move());
+                requestAnimationFrame(animate);
+            }
+            animate();
+        });
+    </script>
+</body>
+</html>
