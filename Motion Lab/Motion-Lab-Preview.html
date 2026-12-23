@@ -1,0 +1,109 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>BECOME? // Motion Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 48% 42%,#321325,#090509 62%);color:#ff3897;font:bold clamp(14px,1.2vw,22px) 'Courier New',monospace;height:100dvh;overflow:hidden;text-transform:uppercase}
+video,canvas,.scan{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+video{transform:scaleX(-1);filter:contrast(1.12) saturate(1.15)}
+.scan{background:repeating-linear-gradient(#0001 0 1px,transparent 1px 4px);box-shadow:inset 0 0 140px #ff007f39}
+header,footer{position:absolute;left:2.3%;width:95.4%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{top:3%;text-shadow:0 0 13px #ff007f}footer{bottom:3%}strong{font-size:1.47em}button,select,aside,section{font:inherit;letter-spacing:inherit;color:inherit;background:#0a0309eb;border:1px solid #ff007f;padding:.55em .75em;text-transform:uppercase}
+button,select{cursor:pointer}button:enabled:hover,button.active{background:#ff007f;color:black}button:disabled{opacity:.57;cursor:not-allowed}
+aside{position:absolute;top:21%;left:2.3%;width:24%;padding:1em;line-height:1.4}
+p{color:#fff2f9;margin:.65em 0;text-transform:none;font-weight:normal}select{width:100%;margin-top:.7em}section{position:absolute;bottom:13%;left:50%;transform:translateX(-50%);text-align:center;width:min(620px,63%);box-shadow:0 0 22px #ff007f50}
+#track{height:5px;background:#482037;margin:.55em 0}#bar{background:#ff007f;height:100%;box-shadow:0 0 12px #ff007f;width:0}
+#say{margin:.4em 0}#hint{color:#ffadd6}#mode{background:#110510cc;padding:5px}#target{width:100%;height:17vh}
+@media(max-width:810px){body{font-size:13px}header{top:1%}aside{top:10%;width:95%;padding:6px}select{width:47%;margin:0 0 0 7px}#target{display:none}section{bottom:12%;width:95%}footer{bottom:1%;justify-content:center}button{padding:6px}#privacy{display:none}}
+</style>
+<video autoplay playsinline muted></video><canvas id="overlay" width=1280 height=720></canvas><div class=scan></div>
+<header><strong>BECOME? // MOTION LAB</strong><span id=mode>SIMULATION</span></header>
+<aside>Viewer request<select id=task aria-label="Choose request"></select><p id=request></p><canvas id=target style="position:static" width=400 height=220></canvas><div id=hint></div></aside>
+<section><div id=state aria-live=polite></div><div id=track><div id=bar></div></div><p id=say></p><button id=send disabled>[ Reply locked ]</button></section>
+<footer><div><button id=live>[ Camera ]</button> <button id=demo>[ Simulate ]</button> <button id=retry>[ Retry ]</button></div><span id=privacy>LOCAL ONLY // NO RECORDING</span><button id=exit>[ Decline ]</button></footer>
+<script>
+const $=s=>document.getElementById(s), video=document.querySelector('video'), task=$('task'), send=$('send'), overlay=$('overlay')
+const tasks=[
+['Rabbit','Do the bunny ears again. Keep them up for me.','Can I put my hands down now?',[-90,-183,90,-183],'Both wrists above eye level'],
+['Praying girl','Put your hands together under your chin.','Did you pick me?',[ -21,-15,21,-15],'Wrists together near chin'],
+['Ribbon pistol','Make a finger gun beside your face.','Like this? Want me to smile more?',[-165,-88,140,150],'One wrist raised to the side'],
+['Whip','Lay the whip across your lap. Tell me to wait.','You can wait.',[-115,150,115,150],'Wrists low, level and apart'],
+['Mousetrap','Place the note under the trap. Tell me you caught me.','Caught you. You came back again.',[-16,140,16,140],'Wrists low and together'],
+['Candle','Blow out the candle and tell me to leave.','Show’s over. Leave.',[-20,-81,120,155],'One wrist near mouth']]
+tasks.forEach((t,i)=>task.add(new Option((i<3?'LILA / ':'VERA / ')+t[0],i)))
+let stream=null,run=0,idx=0,unlocked=false,start=0,active=false,sim=true
+const cap=document.createElement('canvas')
+function skeleton(canvas,p,guide=false){
+ const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height
+ ctx.clearRect(0,0,w,h)
+ ctx.save();ctx.translate(w/2,h/2);let s=guide?.44:1;ctx.scale(s,s)
+ ctx.strokeStyle='#ff1986';ctx.lineWidth=3;ctx.shadowBlur=10;ctx.shadowColor='#ff007f'
+ if(!guide){for(let i of [-1,1])for(let j of [-1,1]){ctx.beginPath();ctx.moveTo(i*275,j*211);ctx.lineTo(i*275,j*247);ctx.lineTo(i*237,j*247);ctx.stroke()}}
+ if(p){
+ if(guide||sim){
+ ctx.beginPath();ctx.ellipse(0,-101,46,60,0,0,7);ctx.moveTo(-104,0);ctx.lineTo(-82,209);ctx.lineTo(82,209);ctx.lineTo(104,0);ctx.stroke();ctx.fillStyle='#ff007f18';ctx.fill()
+ ctx.beginPath();ctx.moveTo(-30,-110);ctx.lineTo(-12,-110);ctx.moveTo(30,-110);ctx.lineTo(12,-110);ctx.stroke()}
+ for(const [a,b] of [[11,12],[11,13],[13,15],[12,14],[14,16]]){
+ if(!p[a]||!p[b]) continue
+ ctx.beginPath();ctx.moveTo(...p[a]);ctx.lineTo(...p[b]);ctx.stroke()}
+ p.forEach(q=>{if(q){ctx.beginPath();ctx.arc(...q,7,0,7);ctx.fillStyle='#ff3394';ctx.fill()}})}
+ ctx.restore()
+}
+function pose(k){
+ let p=[],a=tasks[idx][3];p[11]=[-104,0];p[12]=[104,0]
+ for(let i=0;i<2;i++){let d=i?1:-1;p[13+i]=[d*165,98+(a[i*2+1]*.49-68)*k];p[15+i]=[d*130*(1-k)+a[i*2]*k,201*(1-k)+a[i*2+1]*k]}
+ return p
+}
+function update(progress,text){
+ unlocked=progress>=1;send.disabled=!unlocked;send.textContent=unlocked?'[ Send reply ]':'[ Reply locked ]'
+ $('bar').style.width=progress*100+'%';$('state').textContent=unlocked?'Pose matched // 1.2 s':text
+ $('say').textContent=unlocked?'“'+tasks[idx][2]+'”':''
+}
+function stop(){
+ run++;active=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;skeleton(overlay,null)
+}
+function reset(){
+ run++;idx=+task.value;start=performance.now();active=true
+ $('request').textContent='“'+tasks[idx][1]+'”';$('hint').textContent=tasks[idx][4]
+ skeleton($('target'),pose(1),true);update(0,'Hold for 1.2 s')
+ $('mode').textContent=sim?'SIMULATION // NO CAMERA':'LIVE // LOCAL PYTHON'
+ $('demo').className=sim?'active':'';$('live').className=sim?'':'active'
+ if(!sim)capture(run)
+}
+function animate(t){
+ if(sim&&active){let dt=(t-start)/1000,k=Math.max(0,Math.min(1,(dt-.6)/1.6));skeleton(overlay,pose(k*k*(3-2*k)))
+ if(!unlocked)update(Math.max(0,Math.min(1,(dt-2.2)/1.2)),k<1?'Simulating pose':'Hold the pose')}
+ requestAnimationFrame(animate)
+}
+async function capture(id){
+ if(id!==run||!stream||unlocked)return
+ try{
+ cap.width=640;cap.height=Math.round(video.videoHeight*640/video.videoWidth)
+ cap.getContext('2d').drawImage(video,0,0,640,cap.height)
+ const blob=await new Promise(r=>cap.toBlob(r,'image/jpeg',.82))
+ if(id!==run)return
+ const resp=await fetch('/frame',{method:'POST',headers:{'X-Task':idx,'X-Run':session+'-'+id},body:blob,signal:AbortSignal.timeout(5000)})
+ if(!resp.ok)throw Error()
+ const data=await resp.json()
+ if(id!==run)return
+ overlay.width=1280;overlay.height=cap.height*2
+ skeleton(overlay,data.p.map(([x,y,v])=>v>=.55?[(.5-x)*1280,(y-.5)*overlay.height]:null))
+ update(data.progress,data.hint);setTimeout(()=>capture(id),55)
+ }catch(e){if(id===run){stop();update(0,'Restart Python and reconnect');$('mode').textContent='Offline'}}
+}
+const session=Date.now()
+$('live').onclick=async()=>{
+ stop();update(0,'Waiting for camera');$('mode').textContent='Camera off'
+ if(location.protocol==='file:'){update(0,'Run Start-Windows.bat or Start-Mac.command for live mode');return}
+ let id=run
+ try{
+ const media=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:false})
+ if(id!==run){media.getTracks().forEach(t=>t.stop());return}
+ stream=media;video.srcObject=media;await video.play();if(id!==run)return
+ sim=false;reset()
+ }catch(e){if(id===run){stop();update(0,'Camera unavailable // Allow access or simulate')}}
+}
+$('demo').onclick=()=>{stop();sim=true;overlay.width=1280;overlay.height=720;reset()}
+task.onchange=$('retry').onclick=()=>stream?reset():$('demo').click()
+send.onclick=()=>{if(!unlocked)return;stop();send.disabled=true;send.textContent='[ Sent locally ]';$('state').textContent='Simulated DM // No network delivery';$('mode').textContent='Session ended'}
+$('exit').onclick=()=>{stop();update(0,'Declined // No reply sent');$('mode').textContent='Session ended'}
+window.onpagehide=stop
+reset();requestAnimationFrame(animate)
+</script></html>
